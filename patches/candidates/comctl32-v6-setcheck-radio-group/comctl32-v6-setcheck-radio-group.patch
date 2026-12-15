@@ -1,0 +1,107 @@
+From: Harvi654 <202698022+Harvi654@users.noreply.github.com>
+Subject: [PATCH] comctl32: Don't uncheck the other auto radio buttons on BM_SETCHECK.
+
+AI-assisted (Claude), original code; LGPL-2.1-or-later. Not submitted upstream.
+Found and tested by Milliedog121.
+
+Windows: user32's test_autoradio_BM_CLICK (dlls/user32/tests/msg.c),
+which passes on Windows, shows that BM_SETCHECK checks only the button it
+is sent to; only a click unchecks the other auto radio buttons of the
+group. Wine's user32 buttons do that. The comctl32 v6 buttons are not
+measured on Windows yet; the new comctl32 test assumes they behave like
+user32's and needs L1.
+
+Wine: comctl32_v6's BM_SETCHECK called BUTTON_CheckAutoRadioButton() for
+every auto radio button it checked, so setting one button unchecked all
+visible siblings of its group. Inventor 2027's Place Constraint dialog
+keeps the Mate/Flush solution buttons and the hidden options of the other
+constraint types in one group; setting a hidden option unchecked Mate, and
+the dialog then always started on Flush.
+
+Uncheck the siblings only on a click (WM_LBUTTONUP, which BM_CLICK sends
+too), as user32 does. BM_SETCHECK keeps updating WS_TABSTOP as before.
+
+v1 2026-12-15.
+
+diff --git a/dlls/comctl32/tests/button.c b/dlls/comctl32/tests/button.c
+index 73c77a2..3ac17ed 100644
+--- a/dlls/comctl32/tests/button.c
++++ b/dlls/comctl32/tests/button.c
+@@ -2763,6 +2763,48 @@ static void test_ownerdraw_capture(void)
+     UnregisterClassA("capture_parent", GetModuleHandleA(NULL));
+ }
+ 
++/* BM_SETCHECK checks only the button it is sent to; a click also unchecks
++ * the other auto radio buttons of its group. */
++static void test_autoradio_group(void)
++{
++    HWND parent, radio[3], hidden;
++    int i;
++
++    parent = CreateWindowExA(0, "TestParentClass", "Test parent", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
++                             100, 100, 200, 200, 0, 0, 0, NULL);
++    ok(parent != 0, "Failed to create parent window\n");
++    for (i = 0; i < 3; i++)
++    {
++        radio[i] = CreateWindowExA(0, WC_BUTTONA, "radio", WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON |
++                                   (i ? 0 : WS_GROUP), 10, 10 + 20 * i, 80, 16, parent,
++                                   (HMENU)(INT_PTR)(100 + i), 0, NULL);
++        ok(radio[i] != 0, "Failed to create button %d\n", i);
++    }
++    hidden = CreateWindowExA(0, WC_BUTTONA, "hidden", WS_CHILD | BS_AUTORADIOBUTTON,
++                             10, 70, 80, 16, parent, (HMENU)103, 0, NULL);
++    ok(hidden != 0, "Failed to create hidden button\n");
++    flush_events();
++
++    SendMessageA(radio[0], BM_SETCHECK, BST_CHECKED, 0);
++    SendMessageA(radio[1], BM_SETCHECK, BST_CHECKED, 0);
++    ok(SendMessageA(radio[0], BM_GETCHECK, 0, 0) == BST_CHECKED, "radio 0 was unchecked\n");
++    ok(SendMessageA(radio[1], BM_GETCHECK, 0, 0) == BST_CHECKED, "radio 1 is not checked\n");
++    ok(SendMessageA(radio[2], BM_GETCHECK, 0, 0) == BST_UNCHECKED, "radio 2 is checked\n");
++
++    SendMessageA(hidden, BM_SETCHECK, BST_CHECKED, 0);
++    ok(SendMessageA(hidden, BM_GETCHECK, 0, 0) == BST_CHECKED, "hidden radio is not checked\n");
++    ok(SendMessageA(radio[0], BM_GETCHECK, 0, 0) == BST_CHECKED, "radio 0 was unchecked\n");
++    ok(SendMessageA(radio[1], BM_GETCHECK, 0, 0) == BST_CHECKED, "radio 1 was unchecked\n");
++
++    SendMessageA(radio[2], BM_CLICK, 0, 0);
++    flush_events();
++    ok(SendMessageA(radio[0], BM_GETCHECK, 0, 0) == BST_UNCHECKED, "radio 0 is still checked\n");
++    ok(SendMessageA(radio[1], BM_GETCHECK, 0, 0) == BST_UNCHECKED, "radio 1 is still checked\n");
++    ok(SendMessageA(radio[2], BM_GETCHECK, 0, 0) == BST_CHECKED, "radio 2 is not checked\n");
++
++    DestroyWindow(parent);
++}
++
+ START_TEST(button)
+ {
+     ULONG_PTR ctx_cookie;
+@@ -2791,6 +2833,7 @@ START_TEST(button)
+     test_style();
+     test_visual();
+     test_radiobutton_focus();
++    test_autoradio_group();
+     test_themed_checkbox_parent_dc();
+ 
+     uninit_winevent_hook();
+diff --git a/dlls/comctl32_v6/button.c b/dlls/comctl32_v6/button.c
+index 41bae92..b1b08b7 100644
+--- a/dlls/comctl32_v6/button.c
++++ b/dlls/comctl32_v6/button.c
+@@ -645,6 +645,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
+                 break;
+             case BS_AUTORADIOBUTTON:
+                 SendMessageW( hWnd, BM_SETCHECK, TRUE, 0 );
++                BUTTON_CheckAutoRadioButton( hWnd );
+                 break;
+             case BS_AUTO3STATE:
+                 SendMessageW( hWnd, BM_SETCHECK, (infoPtr->state & BST_INDETERMINATE) ? 0 :
+@@ -991,8 +992,6 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
+             NotifyWinEvent( UIA_ToggleToggleStatePropertyId, hWnd, OBJID_CLIENT, 0 );
+             NotifyWinEvent( EVENT_OBJECT_STATECHANGE, hWnd, OBJID_CLIENT, 0 );
+         }
+-        if ((btn_type == BS_AUTORADIOBUTTON) && (wParam == BST_CHECKED) && (style & WS_CHILD))
+-            BUTTON_CheckAutoRadioButton( hWnd );
+         break;
+ 
+     case BM_GETSTATE:
