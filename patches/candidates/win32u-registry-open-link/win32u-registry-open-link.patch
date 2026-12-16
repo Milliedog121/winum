@@ -1,0 +1,49 @@
+From: Harvi654 <202698022+Harvi654@users.noreply.github.com>
+Subject: [PATCH] win32u: Open an existing link key itself for REG_OPTION_OPEN_LINK.
+
+AI-assisted (Claude), original code; LGPL-2.1-or-later. Not submitted upstream.
+Found and tested by Milliedog121.
+
+Windows: ntdll's and advapi32's test_symlinks, which pass on Windows, show
+that at the NT level only the OBJ_OPENLINK attribute opens a link key
+itself; REG_OPTION_OPEN_LINK in the options of NtCreateKey/NtOpenKeyEx is
+ignored, and RegCreateKeyEx turns REG_OPTION_OPEN_LINK into OBJ_OPENLINK.
+
+Wine: write_source_to_registry() re-creates the per-output links
+(Control\Video\{gpu}\NNNN and the Hardware Profiles copy) with
+REG_OPTION_CREATE_LINK and, when the link exists, opens it with
+REG_OPTION_OPEN_LINK through reg_create_key(), which passed no attributes.
+NtCreateKey then followed the old link, the new SymbolicLinkValue was
+written into the old target and the link kept pointing at the previous
+output. After monitors are switched off and on (new RandR output names),
+outputs and monitors got mismatched: in Inventor 2027 two outputs pointed
+at the same monitor, the primary became a 1024x768 "WinDisc" monitor, and
+WPF's render thread spun forever, freezing the program.
+
+Set OBJ_OPENLINK when the options ask for REG_OPTION_OPEN_LINK, as
+RegCreateKeyEx does; intermediate keys created on the way are not links.
+
+v1 2026-12-16.
+
+diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
+index b4ce87b..8372cf2 100644
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -539,7 +539,8 @@ HKEY reg_create_key( HKEY root, const WCHAR *name, ULONG name_len,
+     attr.Length = sizeof(attr);
+     attr.RootDirectory = root;
+     attr.ObjectName = &nameW;
+-    attr.Attributes = 0;
++    /* like RegCreateKeyEx: NtCreateKey itself opens a link only with OBJ_OPENLINK */
++    attr.Attributes = (options & REG_OPTION_OPEN_LINK) ? OBJ_OPENLINK : 0;
+     attr.SecurityDescriptor = NULL;
+     attr.SecurityQualityOfService = NULL;
+ 
+@@ -560,6 +561,7 @@ HKEY reg_create_key( HKEY root, const WCHAR *name, ULONG name_len,
+         {
+             unsigned int subkey_options = options;
+             if (i < len) subkey_options &= ~(REG_OPTION_CREATE_LINK | REG_OPTION_OPEN_LINK);
++            attr.Attributes = (subkey_options & REG_OPTION_OPEN_LINK) ? OBJ_OPENLINK : 0;
+             nameW.Buffer = (WCHAR *)name + pos;
+             nameW.Length = (i - pos) * sizeof(WCHAR);
+             status = NtCreateKey( &ret, MAXIMUM_ALLOWED, &attr, 0, NULL, subkey_options, disposition );
