@@ -1,7 +1,8 @@
 # Maximized windows stay on their monitor
 
-Candidate (two patches, `series`), not in `patches/series`: cross review and
-the maintainer's L4 are still open.
+Candidate (two patches, `series`), not in `patches/series`. **Not ready: it
+failed its L4 in Inventor (2026-12-16, see L4 below) and was taken out of
+the user's runtime again.**
 
 <!-- winum-test: l3-only: X window geometry and window-manager decorations have no Windows counterpart; reproducer in docs/wine-repro/win32u-maximized-visible-clip -->
 
@@ -36,6 +37,19 @@ itself does not.
    window crept down on every configure. A client rect reaching outside the
    visible rect now counts as a self-drawn frame.
 
+## Why it failed in Inventor (next steps)
+
+Inventor maximizes while it still has a normal caption: Wine asks for
+decorations, KWin places the maximized client below its title bar (42
+pixels at scale 1.5), and only then does Inventor switch to its own frame.
+With the clipped visible rect the window/visible offset depends on where
+the window is, and a configure from that decorated phase moved the window
+rect down for good. The test window maximizes after its frame is set and
+does not see this. A fix has to keep the X geometry of a maximized window
+at the work area across decoration changes (winex11 configure handling),
+not only clip the visible rect; reproduce it by turning the self-drawn
+frame on after maximizing.
+
 ## Reproducer
 
 `docs/wine-repro/win32u-maximized-visible-clip/`: `maxframe.c` is a window
@@ -59,5 +73,5 @@ prints the X window geometry (`xgeom.py`).
 | L1 | l3-only (X11 geometry and decorations) | - |
 | L2 | user32 `win`, paired: no new failures (10 without, 8 with: two flaky hit-test checks) | 2026-12-16 |
 | L3 | reproducer table above, on the user's KDE Plasma 6 desktop | 2026-12-16 |
-| L4 | Inventor 2027.2: pending (needs a restart of the user's Inventor) | - |
+| L4 | **failed**, Inventor 2027.2: the strip was gone, but Inventor came up 42 px too low (X window 3840x2058 at the work area's top + 42, window rect (-5,42)-(3845,2105)), its own title row hidden above the screen; restore and maximize did not move it back | 2026-12-16 |
 | Cross review | pending (second assistant) | - |
