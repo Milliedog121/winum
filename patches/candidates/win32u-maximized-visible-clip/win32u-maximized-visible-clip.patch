@@ -1,34 +1,58 @@
 From: Harvi654 <202698022+Harvi654@users.noreply.github.com>
-Subject: [PATCH] win32u: Clip the visible rect of a maximized window to its monitor's work area.
+Subject: [PATCH] win32u: Keep a maximized window on its monitor and drop its stale window region.
 
-AI-assisted (Claude), original code; LGPL-2.1-or-later. Not submitted upstream.
+AI-assisted (Claude, Codex), original code; LGPL-2.1-or-later. Not submitted upstream.
 Found and tested by Milliedog121.
 
 A maximized window's rect reaches past its monitor's work area by its
-sizing borders, and on Windows nothing of it shows on a neighbouring
-monitor. Wine made the X window as large as the visible rect, which for a
-window that draws its own frame (client area reaching into the non-client
-area) is the whole window rect. Autodesk Inventor 2027 places its maximized
-window itself, borders included; Wine asked the window manager for that
-oversized geometry, KWin kept the window maximized but aligned it to the
-left and bottom of the work area, and the extra borders and a strip of the
-client area showed on the monitor to the right (and above the top edge).
+sizing borders; on Windows nothing of it shows on a neighbouring monitor.
+Autodesk Inventor 2027 places its maximized window itself, borders
+included, and draws its own frame, so Wine made the X window that large and
+KWin pushed the extra onto the next monitor. Clip the visible rect of a
+maximized top-level window to its monitor's work area.
 
-Clip the visible rect of a maximized top-level window to the work area of
-its monitor. The window rect and client rect stay as the application set
-them, so the hidden borders keep their Windows positions.
+Inventor also keeps a window region of its restored size after maximizing,
+which then hid most of the window. While a window is maximized, give its
+surface no shape, but keep the surface clipped around children that draw
+themselves: dropping that clip as well (v2) let every 2D repaint copy a
+stale background over Inventor's DirectX 11 view, a grey flash on each
+selection. Needs server-surface-region-without-window-region.patch.
 
-Used with the same-monitor configure and stale-region patches in this
-candidate. KWin decorations stay enabled so the maximized title bar remains
-draggable.
+v1 2026-12-16: visible rect clip only.
+v2 2026-12-16: stale region and surface clip dropped while maximized.
+v3 2026-12-20: surface clip kept, from the server's region without the window region.
 
-v1 2026-12-16.
-
-diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
-index b00ef70..6b69d0d 100644
 --- a/dlls/win32u/window.c
 +++ b/dlls/win32u/window.c
-@@ -2179,6 +2179,16 @@ static RECT get_visible_rect( HWND hwnd, BOOL shaped, UINT style, UINT ex_style,
+@@ -2078,7 +2078,7 @@
+     return TRUE;
+ }
+ 
+-static NTSTATUS get_window_region( HWND hwnd, BOOL surface, HRGN *region, RECT *visible )
++static NTSTATUS get_window_region( HWND hwnd, UINT surface, HRGN *region, RECT *visible )
+ {
+     NTSTATUS status;
+     RGNDATA *data;
+@@ -2129,6 +2129,18 @@
+     if (!win || win == WND_DESKTOP || win == WND_OTHER_PROCESS) return;
+     if (!win->surface) goto done;
+ 
++    /* Drop an app's stale restored-size shape while it is maximized, but keep
++     * the surface clipped around children that draw themselves (Vulkan, GL). */
++    if (win->dwStyle & WS_MAXIMIZE)
++    {
++        window_surface_set_shape( win->surface, 0 );
++        if (get_window_region( hwnd, 2, &region, &visible )) goto done;
++        if (region) NtGdiOffsetRgn( region, -visible.left, -visible.top );
++        window_surface_set_clip( win->surface, region );
++        if (region) NtGdiDeleteObjectApp( region );
++        goto done;
++    }
++
+     if (get_window_region( hwnd, FALSE, &shape, &visible )) goto done;
+     if (shape)
+     {
+@@ -2179,6 +2191,16 @@
          rects->client.bottom > visible_rect.bottom || rects->client.right > visible_rect.right)
          visible_rect = rects->window;
  
