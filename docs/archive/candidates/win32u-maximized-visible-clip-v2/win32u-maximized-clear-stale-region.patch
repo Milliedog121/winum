@@ -1,0 +1,29 @@
+From: Harvi654 <202698022+Harvi654@users.noreply.github.com>
+Subject: [PATCH] win32u: Clear a stale window region while maximized.
+
+AI-assisted (Codex), original code; LGPL-2.1-or-later. Not submitted upstream.
+Found and tested by Milliedog121.
+
+Inventor sets a window region at its restored size and leaves it in place when
+maximizing. Ignore that region for the maximized surface so the new monitor-
+sized surface can repaint; keep the saved region for the restored window.
+
+v1 2026-12-16.
+
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index b00ef70..bb95258 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -2129,6 +2129,14 @@ static void update_surface_region( HWND hwnd )
+     if (!win || win == WND_DESKTOP || win == WND_OTHER_PROCESS) return;
+     if (!win->surface) goto done;
+ 
++    /* Drop an app's stale restored-size shape while it is maximized. */
++    if (win->dwStyle & WS_MAXIMIZE)
++    {
++        window_surface_set_shape( win->surface, 0 );
++        window_surface_set_clip( win->surface, 0 );
++        goto done;
++    }
++
+     if (get_window_region( hwnd, FALSE, &shape, &visible )) goto done;

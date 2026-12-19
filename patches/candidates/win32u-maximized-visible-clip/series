@@ -1,2 +1,3 @@
+server-surface-region-without-window-region.patch
 win32u-maximized-visible-clip.patch
-winex11-decorations-self-drawn-frame.patch
+winex11-maximized-config-and-shape.patch

@@ -1,0 +1,49 @@
+From: Harvi654 <202698022+Harvi654@users.noreply.github.com>
+Subject: [PATCH] server: Return a window's surface region without its window region on request.
+
+AI-assisted (Claude), original code; LGPL-2.1-or-later. Not submitted upstream.
+Found and tested by Milliedog121.
+
+get_window_region with surface set returns the part of the window that its
+window surface may paint: the visible rect, cut by the window region, minus
+children that draw themselves (pixel format: OpenGL, Vulkan). win32u needs
+the same region without the window region for a maximized window whose
+application keeps a stale restored-size region (win32u-maximized-visible-clip).
+surface = 2 asks for that; 0 and 1 are unchanged, and the request and reply
+structures stay the same.
+
+v1 2026-12-20.
+
+--- a/server/window.c
++++ b/server/window.c
+@@ -1437,7 +1437,7 @@
+ 
+ 
+ /* compute the visible surface region of a window, in parent coordinates */
+-static struct region *get_surface_region( struct window *win )
++static struct region *get_surface_region( struct window *win, int ignore_win_region )
+ {
+     struct region *region, *clip;
+     int offset_x, offset_y;
+@@ -1447,9 +1447,9 @@
+     if (!(region = create_empty_region())) return NULL;
+     if (!(clip = create_empty_region())) goto error;
+     set_region_rect( region, &win->visible_rect );
+-    if (win->win_region && !intersect_window_region( region, win )) goto error;
++    if (win->win_region && !ignore_win_region && !intersect_window_region( region, win )) goto error;
+     set_region_rect( clip, &win->client_rect );
+-    if (win->win_region && !intersect_window_region( clip, win )) goto error;
++    if (win->win_region && !ignore_win_region && !intersect_window_region( clip, win )) goto error;
+ 
+     if ((win->paint_flags & PAINT_HAS_PIXEL_FORMAT) && !subtract_region( region, region, clip ))
+         goto error;
+@@ -3061,7 +3061,8 @@
+     {
+         if (!is_visible_tree( win )) return;
+ 
+-        if ((region = get_surface_region( win )))
++        /* surface 2: the same without the window region (win32u, maximized windows) */
++        if ((region = get_surface_region( win, req->surface == 2 )))
+         {
+             struct rectangle *data = get_region_data_and_free( region, get_reply_max_size(), &reply->total_size );
+             if (data) set_reply_data_ptr( data, reply->total_size );
