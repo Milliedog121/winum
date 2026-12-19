@@ -18,8 +18,9 @@ Clip the visible rect of a maximized top-level window to the work area of
 its monitor. The window rect and client rect stay as the application set
 them, so the hidden borders keep their Windows positions.
 
-Needs winex11-decorations-self-drawn-frame.patch: winex11 took "visible
-rect differs from window rect" as "the window manager draws the frame".
+Used with the same-monitor configure and stale-region patches in this
+candidate. KWin decorations stay enabled so the maximized title bar remains
+draggable.
 
 v1 2026-12-16.
 

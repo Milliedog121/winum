@@ -1,0 +1,49 @@
+From: Harvi654 <202698022+Harvi654@users.noreply.github.com>
+Subject: [PATCH] winex11.drv: Keep a maximized window's position steady as it resizes.
+
+AI-assisted (Codex), original code; LGPL-2.1-or-later. Not submitted upstream.
+Found by Milliedog121.
+
+KWin's configure event can include the title bar's offset while decorations
+are changing. Feeding that offset back into the Win32 window rect shifts the
+application's own title row off-screen. For a maximized window that stays on
+the same monitor, preserve its old origin while accepting KWin's new size.
+When it moves to another monitor, keep the normal configure behavior.
+
+v2 2026-12-16. Replaces the first attempt, which ignored all maximized
+configure events. In an Inventor check that removed the monitor spill and
+made title-bar dragging restore the window, but re-maximizing left the
+content at its restored size. This revision keeps size changes.
+
+v3 2026-12-16. Use NtUserMonitorFromRect to check the monitor. The fullscreen
+helper only recognizes rectangles covering a whole monitor, so it rejects
+the clipped work-area rectangle used here.
+
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+index b9f3155..0000000 100644
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -1786,6 +1786,7 @@ static UINT window_update_client_config( struct x11drv_win_data *data )
+     static const UINT fullscreen_mask = (1 << NET_WM_STATE_MAXIMIZED) | (1 << NET_WM_STATE_FULLSCREEN);
+     RECT rect, old_rect = data->rects.window, new_rect;
+     unsigned long old_generation, generation;
+     long old_monitors[4], monitors[4];
+     UINT flags;
+ 
+@@ -1809,6 +1810,12 @@ static UINT window_update_client_config( struct x11drv_win_data *data )
+ 
+     flags = SWP_NOACTIVATE | SWP_NOZORDER;
+     rect = new_rect = window_rect_from_visible( &data->rects, data->current_state.rect );
++    if ((data->current_state.net_wm_state & (1 << NET_WM_STATE_MAXIMIZED)) &&
++        NtUserMonitorFromRect( &data->rects.visible, MONITOR_DEFAULTTONEAREST ) &&
++        NtUserMonitorFromRect( &data->rects.visible, MONITOR_DEFAULTTONEAREST ) ==
++        NtUserMonitorFromRect( &data->current_state.rect, MONITOR_DEFAULTTONEAREST ))
++    {
++        /* keep KWin's temporary decoration offset out of the Win32 rect, but
++         * accept the maximized size after decorations change */
++        new_rect.left = rect.left = old_rect.left;
++        new_rect.top = rect.top = old_rect.top;
++    }
+     if (new_rect.left == old_rect.left && new_rect.top == old_rect.top) flags |= SWP_NOMOVE;
+     else OffsetRect( &rect, old_rect.left - new_rect.left, old_rect.top - new_rect.top );
+     if (rect.right == old_rect.right && rect.bottom == old_rect.bottom) flags |= SWP_NOSIZE;

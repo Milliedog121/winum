@@ -1,0 +1,31 @@
+From: Harvi654 <202698022+Harvi654@users.noreply.github.com>
+Subject: [PATCH] winex11.drv: Reset a stale bounding shape when maximizing.
+
+AI-assisted (Codex), original code; LGPL-2.1-or-later. Not submitted upstream.
+Found and tested by Milliedog121.
+
+A client-side shaped surface can leave the X window with the old restored
+bounding shape after the app maximizes. Reset it on the maximize position
+change so the full monitor-sized surface is visible. Inventor sets its saved
+region again after restoring.
+
+v1 2026-12-16.
+
+diff --git a/dlls/winex11.drv/window.c b/dlls/winex11.drv/window.c
+index b9f3155..33462c2 100644
+--- a/dlls/winex11.drv/window.c
++++ b/dlls/winex11.drv/window.c
+@@ -3285,6 +3285,14 @@ BOOL X11DRV_WindowPosChanging( HWND hwnd, UINT swp_flags, BOOL shaped, const struct window_rects *rects )
+ 
+     if (!data && !(data = X11DRV_create_win_data( hwnd, rects ))) return FALSE; /* use default surface */
+     data->shaped = shaped;
++#ifdef HAVE_LIBXSHAPE
++    if (shaped && (NtUserGetWindowLongW( hwnd, GWL_STYLE ) & WS_MAXIMIZE) && data->whole_window)
++    {
++        /* Maximized windows must not keep a region sized for the restored window. */
++        XShapeCombineMask( data->display, data->whole_window, ShapeBounding, 0, 0, None, ShapeSet );
++        data->shaped = FALSE;
++    }
++#endif
+ 
+     ret = !!data->whole_window; /* use default surface if we don't have a window */
